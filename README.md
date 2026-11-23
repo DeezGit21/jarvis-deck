@@ -9,8 +9,16 @@ Built as a local-first companion for a [Hermes Agent](https://github.com/NousRes
 style setup, but any backend that serves the same simple JSON routes works.
 
 <p align="center">
+  <a href="https://www.youtube.com/watch?v=gynzOFzN8D4">
+    <img src="https://i.ytimg.com/vi/gynzOFzN8D4/maxresdefault.jpg" width="940"
+         alt="Watch the 30-second demo: hold space to talk, Jarvis answers out loud in about a second">
+  </a>
+  &nbsp;
   <img src="docs/hero-overview.png" width="940" alt="JARVIS Deck overview — plasma neural orb at the center of a memory galaxy, action bar on top">
 </p>
+
+> **▶ 30-second demo** — click above: hold space to talk, watch it answer out loud live
+> ([open on YouTube](https://www.youtube.com/watch?v=gynzOFzN8D4) if the image doesn't link).
 
 ## Why it's different
 
