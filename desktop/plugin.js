@@ -6170,6 +6170,35 @@ function WidgetGrid({ customize, dockPinned, onOpenSpotlight, onOpenServices }) 
   const hidden = new Set(layout.hidden)
   if (dockPinned) hidden.add('console') // the pinned dock owns the console when active
 
+  // Strict row bands — no auto-flow backfill. CSS auto-placement repacks the
+  // whole grid on every resize, so shrunken cards (and their neighbors) slid
+  // into any open slot and the layout went ragged. Instead: pack the visible
+  // order into rows left-to-right, give each card explicit column/row lines —
+  // every card in a band shares one row line (tops aligned) and the next band
+  // starts below the tallest card of the previous one. Cards keep their own
+  // width/height; nothing ever jumps rows, so the grid stays uniform.
+  const gridCols = narrow ? 4 : 12
+  const place = {}
+  {
+    let band = [], col = 1, rowStart = 1, maxH = 0
+    const flush = () => {
+      for (const c of band) place[c.id] = { col: c.col, w: c.w, row: rowStart, h: c.h }
+      rowStart += maxH
+      band = []; col = 1; maxH = 0
+    }
+    for (const id of layout.order) {
+      if (hidden.has(id)) continue
+      const size = (layout.sizes || {})[id] || { w: WIDGETS[id].span, h: WIDGETS[id].rows }
+      const w = Math.min(narrow ? Math.min(size.w, 4) : size.w, gridCols)
+      const h = Math.max(1, size.h)
+      if (band.length && col + w - 1 > gridCols) flush()
+      band.push({ id, col, w, h })
+      col += w
+      if (h > maxH) maxH = h
+    }
+    if (band.length) flush()
+  }
+
   return jsxs('div', { className: 'ao-grid12', onDragOver: e => {
     // Drop targeting for EMPTY grid space: when the cursor is over a gap or
     // open area (not a card), compute the flow index from cursor position and
@@ -6201,13 +6230,12 @@ function WidgetGrid({ customize, dockPinned, onOpenSpotlight, onOpenServices }) 
   }, children: [
     layout.order.filter(id => !hidden.has(id)).map(id => {
       const w = WIDGETS[id]
-      const size = (layout.sizes || {})[id] || { w: w.span, h: w.rows }
       const isDragging = dragging === id
       return jsxs('div', {
         key: id,
         'data-widget': id,
         className: cn('ao-grid-flip relative'),
-        style: { gridColumn: 'span ' + (narrow ? Math.min(size.w, 4) : size.w), gridRow: 'span ' + size.h },
+        style: { gridColumn: place[id].col + ' / span ' + place[id].w, gridRow: place[id].row + ' / span ' + place[id].h },
         'data-dragging': isDragging ? '1' : undefined,
         draggable: (customize || armed === id) ? 'true' : undefined,
         onPointerDown: e => startPtrDrag(e, id, e.currentTarget.parentElement),
