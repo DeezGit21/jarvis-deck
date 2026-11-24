@@ -35,14 +35,24 @@ const CSS = `
 .ao-in { animation: aoFadeUp .5s cubic-bezier(.2,.7,.3,1) both; }
 
 /* --- card: glass panel, accent edge on hover --- */
+/* glass material: gloss sweep + beveled edge-light/shade + ambient shadow.
+   Everything derives from existing tokens — colors and theme unchanged. */
 .ao-card { position: relative; overflow: hidden; --mx: 50%; --my: 0%;
-  border: 1px solid var(--ui-stroke-secondary); border-radius: 14px; padding: 14px;
-  background: color-mix(in srgb, var(--ui-card) 62%, transparent);
-  backdrop-filter: blur(14px);
+  border: 1px solid color-mix(in srgb, white 12%, var(--ui-stroke-secondary)); border-radius: 14px; padding: 14px;
+  background:
+    linear-gradient(165deg, color-mix(in srgb, white 7%, transparent), transparent 32% 73%, color-mix(in srgb, white 4%, transparent)),
+    color-mix(in srgb, var(--ui-card) 56%, transparent);
+  backdrop-filter: blur(14px) saturate(1.3);
+  box-shadow: inset 1px 1px 1px color-mix(in srgb, white 10%, transparent),
+              inset -1px -1px 1px color-mix(in srgb, black 24%, transparent),
+              inset 0 -2px 5px color-mix(in srgb, white 3%, transparent),
+              0 7px 20px color-mix(in srgb, black 30%, transparent);
   transition: border-color .25s ease, box-shadow .25s ease, transform .25s ease; }
 .ao-card:hover { border-color: color-mix(in srgb, var(--ui-accent) 40%, var(--ui-stroke-secondary));
-  box-shadow: 0 8px 40px color-mix(in srgb, var(--ui-accent) 7%, transparent),
-              inset 0 1px 0 color-mix(in srgb, white 6%, transparent); }
+  box-shadow: inset 1px 1px 1px color-mix(in srgb, white 9%, transparent),
+              inset -1px -1px 1px color-mix(in srgb, black 24%, transparent),
+              inset 0 -2px 5px color-mix(in srgb, white 4%, transparent),
+              0 8px 40px color-mix(in srgb, var(--ui-accent) 9%, transparent); }
 .ao-card::before { content: ''; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
   background: radial-gradient(280px circle at var(--mx) var(--my),
     color-mix(in srgb, var(--ui-accent) 7%, transparent), transparent 70%);
