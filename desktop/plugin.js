@@ -18,6 +18,7 @@ import { useEffect, useRef, useState, useMemo, Component } from 'react'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js'
 import { LOGOS } from './logos.js'
+import GlassDashboard from './glass-dashboard.jsx'
 
 let REST = null
 let openExternal = null // set in register(): ctx.os.openExternal, window.open fallback
@@ -272,7 +273,7 @@ body.ao-dragging-any * { cursor: grabbing !important; }
   cursor: pointer; font-size: .8rem; line-height: 1; transition: color .15s, border-color .15s; }
 .ao-wbtn:hover { color: var(--ui-text-primary); border-color: var(--ui-stroke-secondary); }
 .ao-wbtn[draggable='true'] { cursor: grab; }
-.ao-tabline { position: absolute; bottom: 0; height: 2px; width: 20%;
+.ao-tabline { position: absolute; bottom: 0; height: 2px; width: 16.6667%;
   background: var(--ui-accent); box-shadow: 0 0 10px color-mix(in srgb, var(--ui-accent) 70%, transparent);
   transition: transform .3s cubic-bezier(.2,.7,.3,1); }
 
@@ -5543,6 +5544,20 @@ function SettingsSection() {
     } catch (e) { setKeyMsg('voice: ' + String(e && e.message || e).slice(0, 120)) }
   }
 
+  // PHONE CALLS master toggle (Settings → phone calls): gates every Twilio
+  // call path — pending-approval auto-calls and "call me" commands alike.
+  // Effective value comes top-level from GET /settings (toggle → yaml fallback).
+  const [phoneBusy, setPhoneBusy] = useState(false)
+  const phoneOn = !!(q.data && q.data.phone_calls)
+  async function setPhoneCalls(on) {
+    setPhoneBusy(true)
+    try {
+      await REST('/settings', { method: 'POST', body: { phone_calls: on } })
+      await q.refetch()
+    } catch (e) { setKeyMsg('phone calls: ' + String(e && e.message || e).slice(0, 120)) }
+    setPhoneBusy(false)
+  }
+
   async function saveKey(name) {
     const value = (keyDrafts[name] || '').trim()
     if (!value || keyBusy) return
@@ -5864,6 +5879,23 @@ function SettingsSection() {
           ) }),
           connMsg && jsx('div', { className: 'mt-2 font-mono text-[0.8rem] text-[#f5495b]', children: connMsg })
         ] })
+      ] })
+    }),
+    // ---- phone calls (Twilio escalation master toggle)
+    jsx(AoCard, {
+      label: 'phone calls', delay: 190,
+      right: jsx(Led, { up: phoneOn }),
+      children: jsxs('div', { className: 'space-y-2', children: [
+        jsx('div', { className: 'text-[0.8rem] text-(--ui-text-tertiary)', children:
+          'Let Jarvis call your cell phone (Twilio) when a service is down and awaiting approval, or when you say “call me about …” in the console.' }),
+        jsx('button', {
+          type: 'button',
+          className: cn('ao-btn', phoneOn && 'border-(--ui-accent) text-(--ui-accent)'),
+          disabled: phoneBusy,
+          onClick: () => { haptic('tap'); setPhoneCalls(!phoneOn) },
+          'aria-pressed': String(phoneOn),
+          children: phoneBusy ? '…' : (phoneOn ? 'Calls to my phone: on' : 'Calls to my phone: off')
+        })
       ] })
     })
     ] })
@@ -6798,6 +6830,61 @@ function ModeOverlay({ mode }) {
 
 // ------------------------------------------------------------ page
 
+function GlassTab() {
+  const mq = useQuery({
+    queryKey: ['agentos', 'glassmetrics'],
+    queryFn: () => REST('/metrics'),
+    refetchInterval: 180000
+  })
+  const sq = useQuery({
+    queryKey: ['agentos', 'status'],
+    queryFn: () => REST('/status'),
+    refetchInterval: 120000
+  })
+  const tq = useQuery({
+    queryKey: ['agentos', 'todos'],
+    queryFn: () => REST('/todos'),
+    refetchInterval: 120000
+  })
+  const m = mq.data
+  const s = sq.data
+  const t = tq.data
+  const live = !!(m && !mq.error)
+  const laneFor = (st) => st === 'blocked' ? 'Exceptions'
+    : st === 'review' ? 'Needs review'
+    : st === 'scheduled' ? 'Scheduled' : 'Running'
+  const fmtWhen = (at) => {
+    const n = Number(at)
+    if (!n || !isFinite(n)) return ''
+    const d = new Date(n > 1e12 ? n : n * 1000)
+    return isNaN(d) ? '' : d.toLocaleDateString('en-US', { month: 'short', day: 'numeric' })
+  }
+  const tasks = ((t && t.tasks) || [])
+    .filter(x => ['todo', 'ready', 'blocked', 'review', 'scheduled'].includes(x.status))
+    .map(x => ({
+      id: 'T-' + x.id,
+      name: x.title,
+      description: x.source === 'kanban' ? 'Personal board · ' + x.status : 'Queued task',
+      tool: x.assignee || 'personal board',
+      owner: x.assignee || 'D',
+      status: laneFor(x.status),
+      timestamp: fmtWhen(x.at)
+    }))
+  const data = live ? {
+    live: true,
+    revenueMtd: Number(m.revenue_mtd) || 0,
+    revenueSeries: (m.revenue_series_dates || []).map((d, i) => ({ date: d, value: Number(m.revenue_series[i]) || 0 })),
+    leadsWeek: Number(m.leads_week) || 0,
+    jobsWeek: Number(m.jobs_week) || 0,
+    jobsToday: Number(m.jobs_today) || 0,
+    jobsByStatus: m.jobs_by_status || [],
+    openTasks: (t && t.total_open != null) ? t.total_open : tasks.length,
+    services: (s && s.services) || [],
+    tasks
+  } : null
+  return jsx(GlassDashboard, { data, workspaceName: 'JARVIS' })
+}
+
 function AgentosPage() {
   // HUD companion shell (Electron) renders ONLY the HUD — set ?companion=1&mode=hud
   const companion = typeof location !== 'undefined' &&
@@ -6833,6 +6920,7 @@ function AgentosPage() {
     ['vision', 'Vision'],
     ['money', 'Money'],
     ['goals', 'Goals'],
+    ['glass', 'Glass'],
     ['settings', 'Settings']
   ]
   const tabIndex = tabs.findIndex(t => t[0] === tab)
@@ -6974,7 +7062,7 @@ function AgentosPage() {
         ] })
       ] }),
       // tabs
-      jsxs('div', { className: 'relative z-10 grid grid-cols-5 border-b border-(--ui-stroke-secondary)', children: [
+      jsxs('div', { className: 'relative z-10 grid grid-cols-6 border-b border-(--ui-stroke-secondary)', children: [
         tabs.map(([id, label]) =>
           jsx('button', {
             type: 'button',
@@ -6988,6 +7076,7 @@ function AgentosPage() {
       ] }),
       // content
       jsx('div', { key: tab, className: 'relative z-10 ao-in flex flex-col gap-3', children: [
+        tab === 'glass' && jsx(GlassTab, {}),
         tab === 'overview' && jsxs('div', { className: 'flex gap-3', children: [
           jsxs('div', { className: 'min-w-0 flex-1', children: [
             jsx(WidgetGrid, { customize, dockPinned, onOpenSpotlight: () => setSpotOpen(true), onOpenServices: () => setSvcOpen(true) })
