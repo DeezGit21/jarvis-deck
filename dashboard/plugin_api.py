@@ -1000,7 +1000,7 @@ Write the brief in markdown, under 350 words, zero fluff, in this order:
 1. **Top priorities today** (max 3, tied to goals where possible)
 2. **Business** (bookings, revenue, pipeline — cite the numbers given)
 3. **Projects & apps** (anything down or needing attention)
-4. **Tasks** (top open items worth acting on today)
+4. **Tasks** (top open items worth acting on today — fold in any open quick jots that belong there)
 5. **Watch list** (risks, stale items)
 No greeting, no closing, no offers to do more.
 """
@@ -1032,6 +1032,12 @@ def _brief_context() -> str:
         parts.append("## Open tasks\n" + json.dumps(todos()["tasks"], default=str))
     except HTTPException as e:
         parts.append(f"## Open tasks\n(unavailable: {e.detail})")
+    try:  # quick jots from the Notes card (synced to Google Tasks) — feed open ones to the brief
+        jots = [n.get("text", "").strip() for n in _notes_load()
+                if not n.get("done") and str(n.get("text", "")).strip()]
+        parts.append("## Quick notes (open jots)\n" + ("\n".join("- " + t for t in jots) if jots else "(none open)"))
+    except Exception:  # noqa: BLE001
+        parts.append("## Quick notes (open jots)\n(unavailable)")
     try:  # slim card data so spoken dashboard questions about these cards answer instantly
         ag = []
         for a in (calendar_agenda().get("accounts") or []):
@@ -3102,6 +3108,54 @@ def planner_today():
         return {"configured": True, "state": "error", "detail": (out or err).strip()[:300]}
 
 
+def _planner_write(op: str, body: dict) -> dict:
+    """add/done/remove against the planner's Firestore (planner_write.py, read-back verified).
+    Body: {text} for add; {id, where?} for done/remove. Also busts the today-snapshot cache."""
+    script = AGENTOS / "scripts" / "planner_write.py"
+    if not script.exists():
+        return {"ok": False, "detail": "planner write helper not installed"}
+    if not MONEY_VENV_PY.exists():
+        return {"ok": False, "detail": "agentos venv missing"}
+    text = str(body.get("text", "")).strip()
+    task_id = str(body.get("id", "")).strip()
+    where = str(body.get("where", "planner")).strip() or "planner"
+    args = [str(MONEY_VENV_PY), str(script), op, "--where", where]
+    if op == "add":
+        if not text:
+            return {"ok": False, "detail": "text required"}
+        if len(text) > 2000:
+            text = text[:2000]
+        args += ["--text", text]
+    else:
+        if not task_id:
+            return {"ok": False, "detail": "id required"}
+        args += ["--id", task_id]
+    rc, out, err = _sh(args, timeout=90)
+    try:  # fresh snapshot on next /planner/today read
+        (CACHE / f"planner-{_local_date()}.json").unlink(missing_ok=True)
+    except OSError:
+        pass
+    try:
+        return json.loads(out.strip().splitlines()[-1]) if out.strip() else {"ok": False, "detail": (err or out).strip()[:300]}
+    except json.JSONDecodeError:
+        return {"ok": False, "detail": (err or out).strip()[:300]}
+
+
+@router.post("/planner/add")
+def planner_add(body: dict = Body(...)):
+    return _planner_write("add", body)
+
+
+@router.post("/planner/done")
+def planner_done(body: dict = Body(...)):
+    return _planner_write("done", body)
+
+
+@router.post("/planner/remove")
+def planner_remove(body: dict = Body(...)):
+    return _planner_write("remove", body)
+
+
 # ---------------------------------------------------------------- vision (JARVIS eyes)
 
 VISION_MODEL = "gemini-2.5-flash"
@@ -3991,10 +4045,11 @@ def _remediation_scan(manual: bool = False) -> dict:
             actions.append({"service": name, "result": "pending_approval"})
             _tg_notify("⚠️ " + name + " is down and awaiting your approval to fix. Open the deck → // AUTOMATION.")
             # call escalation: a phone CALL for anything that needs a human
-            # decision (gated by config + per-service cooldown so a flapping
-            # service can't ring the operator's phone all day)
+            # decision (gated by the Settings toggle (yaml fallback) +
+            # per-service cooldown so a flapping service can't ring the
+            # operator's phone all day)
             try:
-                if _ESC_CFG.get("enabled") and _ESC_CFG.get("auto_rem"):
+                if _phone_calls_on() and _ESC_CFG.get("auto_rem"):
                     last_call = float(_ESC_CALL_TS.get(name) or 0)
                     if now - last_call >= _ESC_CALL_COOLDOWN_S:
                         _ESC_CALL_TS[name] = now
@@ -4140,15 +4195,37 @@ def remediation_deny(body: dict = Body(...)):
 # (TWILIO_ACCOUNT_SID / TWILIO_AUTH_TOKEN); targets from agentos.yaml:
 #
 #   escalate:
-#     enabled: true
-#     to: "+15551234567"      # the phone that gets called (the operator)
-#     from: "+15557654321"    # a voice-capable Twilio number
+#     enabled: true           # default when the Settings toggle is unset
+#     to: "+155****4567"      # the phone that gets called (the operator)
+#     from: "+155****4321"    # a voice-capable Twilio number
 #     auto_rem: true          # call on NEW pending-approval escalations
+#
+# The Settings → "phone calls" toggle (settings.json `phone_calls`) is the
+# runtime master switch — it gates EVERY call path (_escalate_call, the
+# pending-approval auto-call, "call me" fastpath). An explicit value wins;
+# unset defers to the yaml block above.
 
 _ESC_CFG = _CFG.get("escalate") if isinstance(_CFG.get("escalate"), dict) else {}
 _ESC_CALL_TS: dict[str, float] = {}  # per-service auto-call cooldown
 _ESC_CALL_COOLDOWN_S = 30 * 60       # one auto-call per service per 30 min
 _ESC_TWIML_VOICE = str(_ESC_CFG.get("voice") or "Polly.Matthew")
+
+
+def _phone_calls_on() -> bool:
+    """Master gate for every phone call the deck places.
+
+    settings.json `phone_calls` (the Settings toggle) is authoritative,
+    including an explicit False; unset defers to agentos.yaml escalate.enabled.
+    Defined before _load_settings on purpose — every caller runs at request
+    time, never at import.
+    """
+    try:
+        v = _load_settings().get("phone_calls")
+        if v is not None:
+            return bool(v)
+    except Exception:  # noqa: BLE001 — settings unreadable must not block calls
+        pass
+    return bool(_ESC_CFG.get("enabled") if isinstance(_ESC_CFG, dict) else False)
 
 
 def _twilio_creds() -> tuple[str, str]:
@@ -4197,6 +4274,9 @@ def _twilio_api(sid: str, tok: str, path: str, data: dict | None = None) -> dict
 
 
 def _escalate_call(message: str, to: str = "", frm: str = "") -> dict:
+    if not _phone_calls_on():
+        raise HTTPException(status_code=403, detail=(
+            "Phone calls are turned off — enable them in Settings → phone calls"))
     sid, tok = _twilio_creds()
     if not sid or not tok:
         raise HTTPException(status_code=502, detail=(
@@ -4231,7 +4311,8 @@ def _escalate_call(message: str, to: str = "", frm: str = "") -> dict:
 def escalate_config():
     sid, tok = _twilio_creds()
     cfg = _ESC_CFG if isinstance(_ESC_CFG, dict) else {}
-    return {"ok": True, "enabled": bool(cfg.get("enabled")), "auto_rem": bool(cfg.get("auto_rem")),
+    return {"ok": True, "enabled": _phone_calls_on(),
+            "yaml_enabled": bool(cfg.get("enabled")), "auto_rem": bool(cfg.get("auto_rem")),
             "to_set": bool(cfg.get("to")), "from_set": bool(cfg.get("from") or cfg.get("from_")),
             "creds_set": bool(sid and tok), "voice": _ESC_TWIML_VOICE}
 
@@ -4342,6 +4423,7 @@ SETTINGS_FILE = AGENTOS / "settings.json"
 
 _SETTINGS_DEFAULTS = {
     "tts_voice": "",  # "" = use agentos.yaml voice
+    "phone_calls": None,  # None = defer to agentos.yaml escalate.enabled; bool = Settings toggle wins
 }
 
 # .env keys the settings panel offers out of the box — a generic catalog any
@@ -4389,6 +4471,9 @@ def settings_get():
     return {
         "date": _local_date(),
         "settings": _load_settings(),
+        # effective phone-call switch (Settings toggle → yaml fallback) so the
+        # toggle renders the truth before its first flip
+        "phone_calls": _phone_calls_on(),
         "keys": keys,
     }
 
@@ -4398,13 +4483,17 @@ def settings_set(body: dict = Body(...)):
     cur = _load_settings()
     for k, v in body.items():
         if k in _SETTINGS_DEFAULTS:
-            try:
-                cur[k] = type(_SETTINGS_DEFAULTS[k])(v)
-            except (TypeError, ValueError):
-                pass
+            dv = _SETTINGS_DEFAULTS[k]
+            if dv is None:
+                cur[k] = v  # free-form slot: None = defer to agentos.yaml
+            else:
+                try:
+                    cur[k] = type(dv)(v)
+                except (TypeError, ValueError):
+                    pass
     AGENTOS.mkdir(parents=True, exist_ok=True)
     SETTINGS_FILE.write_text(json.dumps(cur, indent=1), encoding="utf-8")
-    return {"ok": True, "settings": cur}
+    return {"ok": True, "settings": cur, "phone_calls": _phone_calls_on()}
 
 
 @router.post("/settings/keys")

@@ -5881,6 +5881,118 @@ function SettingsSection() {
   ] })
 }
 
+function PlannerCard() {
+  const q = useQuery({
+    queryKey: ['agentos', 'planner'],
+    queryFn: () => REST('/planner/today'),
+    refetchInterval: 180000
+  })
+  const [text, setText] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  const d = q.data
+  const ok = !!(d && d.state === 'ok')
+  // unified rows: overdue first, then repeating dailies, then today's inbox, then day-plan tasks
+  const rows = ok ? [
+    ...(d.inbox_overdue || []).map(r => ({ ...r, where: 'inbox', tag: 'overdue', danger: true })),
+    ...(d.repeating_today || []).map(r => ({ ...r, where: 'repeating', tag: 'daily', done: r.checked_today })),
+    ...(d.inbox_today || []).map(r => ({ ...r, where: 'inbox', tag: 'inbox' })),
+    ...(d.planner_tasks || []).map(r => ({ ...r, where: 'planner', tag: 'plan', done: r.status === 'done' }))
+  ] : []
+  const open = rows.filter(r => !r.done)
+
+  async function act(path, body) {
+    if (busy) return
+    setBusy(true)
+    try {
+      const res = await REST(path, { method: 'POST', body })
+      if (res && res.ok === false) setErr(res.detail || 'write failed')
+      else setErr('')
+      await q.refetch()
+    } catch (e) { setErr((e && e.message) || 'write failed') }
+    setBusy(false)
+  }
+  function add() {
+    const t = text.trim()
+    if (!t || busy) return
+    setText('')
+    act('/planner/add', { where: 'inbox', text: t })
+  }
+  function check(r) {
+    if (busy || r.done) return
+    act('/planner/done', { where: r.where, id: r.id })
+  }
+  function drop(r) {
+    if (busy) return
+    act('/planner/remove', { where: r.where, id: r.id })
+  }
+
+  const chip = tag => ({
+    overdue: 'text-[#f5495b] border-[#f5495b]/40',
+    daily: 'text-(--ui-accent) border-(--ui-accent)/40',
+    inbox: 'text-(--ui-text-secondary) border-(--ui-border)',
+    plan: 'text-(--ui-text-tertiary) border-(--ui-border)'
+  })[tag] || ''
+
+  const rowEls = rows.slice(0, 14).map((r, i) =>
+    jsxs('div', {
+      className: 'ao-in group flex items-center gap-2 rounded-md px-1.5 py-1.5 text-sm transition-colors hover:bg-(--chrome-action-hover)',
+      children: [
+        jsx('button', {
+          type: 'button', disabled: busy || r.done, onClick: () => check(r),
+          className: 'flex h-4 w-4 shrink-0 items-center justify-center rounded-full border transition-colors ' +
+            (r.done ? 'border-(--ui-accent) bg-(--ui-accent)/20' : 'border-(--ui-border) hover:border-(--ui-accent)'),
+          'aria-label': r.done ? 'done' : 'mark done',
+          children: r.done ? jsx('span', { className: 'text-[9px] text-(--ui-accent)', children: '\u2713' }) : null
+        }),
+        jsxs('span', {
+          className: 'min-w-0 flex-1 truncate ' + (r.danger ? 'text-[#f5495b]' : r.done ? 'text-(--ui-text-tertiary) line-through' : 'text-(--ui-text-primary)'),
+          children: [
+            r.due && r.due < (d.date || '') ? jsx('span', { className: 'mr-1 text-[10px] text-[#f5495b]', children: r.due }) : null,
+            r.text || '(untitled)'
+          ]
+        }),
+        jsx('span', { className: 'shrink-0 rounded border px-1 py-px text-[9px] uppercase tracking-wide ' + chip(r.tag), children: r.tag }),
+        jsx('button', {
+          type: 'button', onClick: () => drop(r), disabled: busy,
+          className: 'shrink-0 text-xs text-(--ui-text-quaternary) opacity-0 transition-opacity group-hover:opacity-100 hover:text-[#f5495b]',
+          'aria-label': 'delete', children: '\u2715'
+        })
+      ]
+    }, r.id || ('planner-row-' + i)))
+
+  return jsx(AoCard, {
+    label: 'adhd planner · live two-way sync',
+    delay: 200,
+    right: jsxs(Fragment, {
+      children: [
+        jsx('span', { className: 'text-xs text-(--ui-text-quaternary)', children: open.length + ' open' }),
+        jsx(AppOpenBtn, { label: '\u2197 planner', url: 'http://100.112.10.13:3000', title: 'Open the ADHD Planner app — same data, synced live' })
+      ]
+    }),
+    children: jsxs('div', { className: 'flex flex-col gap-2 min-h-0', children: [
+      jsxs('div', { className: 'flex items-center gap-1.5', children: [
+        jsx('input', {
+          value: text,
+          onChange: e => setText(e.target.value),
+          onKeyDown: e => { if (e.key === 'Enter') { e.preventDefault(); add() } },
+          placeholder: 'capture a task — enter to add (lands in today\u2019s inbox)',
+          className: 'min-w-0 flex-1 rounded-md border border-(--ui-border) bg-transparent px-2.5 py-1.5 text-xs text-(--ui-text-primary) outline-none placeholder:text-(--ui-text-quaternary) focus:border-(--ui-accent)',
+          spellCheck: false
+        }),
+        jsx('button', { type: 'button', className: 'ao-btn shrink-0', onClick: add, disabled: busy, children: busy ? '\u2026' : 'ADD' })
+      ] }),
+      err && jsx('div', { className: 'text-xs text-[#f5495b]', children: err }),
+      ok && d.focus && jsx('div', { className: 'truncate text-xs text-(--ui-text-secondary)', children: jsxs('span', { children: [jsx('span', { className: 'text-(--ui-text-quaternary)', children: 'focus \u00b7 ' }), d.focus] }) }),
+      q.isLoading && jsx(Skel, { h: '.9rem' }),
+      q.error && jsx('div', { className: 'text-sm text-(--ui-text-secondary)', children: q.error.message }),
+      ok && rows.length === 0 && jsx('div', { className: 'py-2 text-sm text-(--ui-text-tertiary)', children: 'Nothing open \u2014 inbox clear.' }),
+      !ok && !q.isLoading && jsx('div', { className: 'py-2 text-sm text-(--ui-text-tertiary)', children: (d && (d.detail || d.state)) || 'planner unavailable' }),
+      ok && rows.length > 0 && jsx('div', { className: 'flex-1 space-y-1 overflow-y-auto', children: rowEls })
+    ] })
+  })
+}
+
 const WIDGETS = {
   hero:    { title: 'Jarvis',        span: 12, rows: 1, render: p => jsx(HeroWidget, p) },
   advisor: { title: 'Advisor',       span: 4,  rows: 5, render: () => jsx(AdvisorCard, {}) },
@@ -5896,6 +6008,7 @@ const WIDGETS = {
   memory:  { title: 'Memory',        span: 4,  rows: 4, render: () => jsx(MemoryCard, {}) },
   metrics: { title: 'Metrics',       span: 4,  rows: 4, render: () => jsx(MetricsCard, {}) },
   notes:   { title: 'Notes',        span: 12, rows: 4, render: () => jsx(NotesCard, {}) }, // full-width row — keeps 12-col packing exact
+  planner: { title: 'ADHD Planner', span: 12, rows: 4, render: () => jsx(PlannerCard, {}) }, // full-width row — real-time Firestore sync
   // tickers + release board retired from the overview grid: tickers live on
   // the Money tab (QuotesCard renders there directly), releases duplicated
   // the projects & apps card. Declutter pass, D's call.
@@ -5910,7 +6023,7 @@ const WIDGETS = {
 // mail 4 + telegram 4 + voice 4 | automation 4 + memory 4 + metrics 4 |
 // notes 12 | agents 12 | console 12
 // (todos left the grid — it renders on the Goals tab now)
-const DEFAULT_ORDER = ['hero', 'galaxy', 'advisor', 'brief', 'status', 'calendar', 'mail', 'telegram', 'voice', 'automation', 'memory', 'metrics', 'notes', 'agents', 'console']
+const DEFAULT_ORDER = ['hero', 'galaxy', 'advisor', 'brief', 'status', 'calendar', 'mail', 'telegram', 'voice', 'automation', 'memory', 'metrics', 'notes', 'planner', 'agents', 'console']
 
 function defaultSizes() {
   const sizes = {}
