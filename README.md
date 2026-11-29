@@ -13,12 +13,15 @@ style setup, but any backend that serves the same simple JSON routes works.
     <img src="https://i.ytimg.com/vi/gynzOFzN8D4/maxresdefault.jpg" width="940"
          alt="Watch the 30-second demo: hold space to talk, Jarvis answers out loud in about a second">
   </a>
-  &nbsp;
-  <img src="docs/hero-overview.png" width="940" alt="JARVIS Deck overview — plasma neural orb at the center of a memory galaxy, action bar on top">
 </p>
 
-> **▶ 30-second demo** — click above: hold space to talk, watch it answer out loud live
-> ([open on YouTube](https://www.youtube.com/watch?v=gynzOFzN8D4) if the image doesn't link).
+> **▶ 30-second demo** — click the image above: hold space to talk, watch it answer out
+> loud live ([open on YouTube](https://www.youtube.com/watch?v=gynzOFzN8D4) if the
+> image doesn't link).
+
+<p align="center">
+  <img src="docs/hero-overview.png" width="940" alt="JARVIS Deck overview — plasma neural orb at the center of a memory galaxy, advisor accountability loop, daily brief, project sparklines and calendar cards">
+</p>
 
 ## Why it's different
 
@@ -33,6 +36,24 @@ style setup, but any backend that serves the same simple JSON routes works.
 - **Zero config boots; no fake data, ever.** The orb, galaxy, cards and layout
   work out of the box, and every unconfigured card shows its **real error
   state** instead of demo rows. Your data appears when you connect it.
+
+## Screens
+
+Personal data is pixelated in these captures.
+
+**Settings** — appearance & voice, per-card toggles, a write-only API-key panel,
+connector accounts and local MCP servers, in one wide 3-column layout.
+
+<p align="center">
+  <img src="docs/settings-tab.png" width="940" alt="Settings — dashboard card toggles, write-only API key panel with masked values, connector accounts and local MCP servers">
+</p>
+
+**Vision** — screen & image analysis: Jarvis describes what's on screen, pulls
+out entities, and suggests next commands.
+
+<p align="center">
+  <img src="docs/vision-tab.png" width="940" alt="Vision tab — Jarvis analyzed a screenshot of the deck itself, with extracted entities and suggested commands">
+</p>
 
 ## What's on the deck
 
